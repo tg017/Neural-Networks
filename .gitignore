@@ -1,0 +1,29 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Jupyter / Colab / Kaggle checkpoints
+.ipynb_checkpoints/
+
+# Datasets (downloaded automatically at runtime; never commit large data)
+data/
+*.tar.gz
+*.zip
+
+# Saved model weights & large experiment outputs
+results/*.pt
+results/*.pth
+results/*.ckpt
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
