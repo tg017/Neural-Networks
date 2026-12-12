@@ -20,16 +20,19 @@ def get_dataloaders(
     val_split: float = 0.1,
     num_workers: int = 2,
     seed: int = 42,
+    use_random_erasing: bool = False,
 ) -> tuple[DataLoader, DataLoader, DataLoader]:
     """Create train, validation, and test DataLoaders for CIFAR-10."""
-    train_transform = transforms.Compose(
-        [
-            transforms.RandomCrop(32, padding=4),
-            transforms.RandomHorizontalFlip(),
-            transforms.ToTensor(),
-            transforms.Normalize(CIFAR10_MEAN, CIFAR10_STD),
-        ]
-    )
+    train_ops: list[object] = [
+        transforms.RandomCrop(32, padding=4),
+        transforms.RandomHorizontalFlip(),
+        transforms.ToTensor(),
+        transforms.Normalize(CIFAR10_MEAN, CIFAR10_STD),
+    ]
+    if use_random_erasing:
+        train_ops.append(transforms.RandomErasing(p=0.5, scale=(0.02, 0.2)))
+
+    train_transform = transforms.Compose(train_ops)
     eval_transform = transforms.Compose(
         [
             transforms.ToTensor(),
@@ -134,6 +137,23 @@ def evaluate(
     return total_loss / total, correct / total
 
 
+def _build_optimizer(
+    model: nn.Module,
+    optimizer_name: str,
+    lr: float,
+    weight_decay: float,
+) -> torch.optim.Optimizer:
+    """Create an optimizer by name ('adam', 'adamw', or 'sgd')."""
+    key = optimizer_name.lower()
+    if key == "adam":
+        return torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
+    if key == "adamw":
+        return torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+    if key == "sgd":
+        return torch.optim.SGD(model.parameters(), lr=lr, momentum=0.9, weight_decay=weight_decay)
+    raise ValueError(f"Unsupported optimizer '{optimizer_name}'. Choose from 'adam', 'adamw', 'sgd'.")
+
+
 def train_baseline(
     model: nn.Module,
     epochs: int = 5,
@@ -142,6 +162,10 @@ def train_baseline(
     data_dir: str = "./data",
     save_csv: str | None = "results/ex1_baseline.csv",
     seed: int = 42,
+    optimizer_name: str = "adam",
+    weight_decay: float = 0.0,
+    use_scheduler: bool = False,
+    use_random_erasing: bool = False,
 ) -> pd.DataFrame:
     """Train a model on CIFAR-10, log metrics per epoch, and optionally save to CSV."""
     set_seed(seed)
@@ -152,16 +176,24 @@ def train_baseline(
         batch_size=batch_size,
         data_dir=data_dir,
         seed=seed,
+        use_random_erasing=use_random_erasing,
     )
 
     criterion = nn.CrossEntropyLoss()
-    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+    optimizer = _build_optimizer(model, optimizer_name=optimizer_name, lr=lr, weight_decay=weight_decay)
+    scheduler = (
+        torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
+        if use_scheduler
+        else None
+    )
 
     records: list[dict[str, float | int]] = []
     for epoch in range(1, epochs + 1):
         start_time = time.perf_counter()
         train_loss, train_acc = train_one_epoch(model, train_loader, criterion, optimizer, device)
         val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+        if scheduler is not None:
+            scheduler.step()
         elapsed = time.perf_counter() - start_time
 
         records.append(
